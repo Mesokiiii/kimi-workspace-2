@@ -1,13 +1,19 @@
 //! Глобальные горячие клавиши для переключения рабочих столов
 
 use serde::{Deserialize, Serialize};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::AppHandle;
 
-const SETTINGS_FILE: &str = "C:\\Kimi\\hotkeys.json";
+use crate::config::kimi_dir;
+use crate::storage;
+
+const SETTINGS_FILE_NAME: &str = "hotkeys.json";
+
+fn settings_path() -> PathBuf {
+    kimi_dir().join(SETTINGS_FILE_NAME)
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Data structures
@@ -15,6 +21,8 @@ const SETTINGS_FILE: &str = "C:\\Kimi\\hotkeys.json";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct HotkeySettings {
+    #[serde(default)]
+    pub version: u32,
     pub enabled: bool,
     pub modifier: String, // "alt", "ctrl+alt", "ctrl+shift"
 }
@@ -22,8 +30,10 @@ pub struct HotkeySettings {
 impl Default for HotkeySettings {
     fn default() -> Self {
         Self {
+            version: 1,
             enabled: true,
-            modifier: "alt".to_string(),
+            // Дефолт более безопасный: Ctrl+Alt не конфликтует с Alt+цифрой в браузерах/IDE.
+            modifier: "ctrl+alt".to_string(),
         }
     }
 }
@@ -33,27 +43,28 @@ impl Default for HotkeySettings {
 // ─────────────────────────────────────────────────────────────────────────────
 
 pub fn load_hotkey_settings() -> HotkeySettings {
-    let path = PathBuf::from(SETTINGS_FILE);
-    
-    if path.exists() {
-        fs::read_to_string(&path)
-            .ok()
-            .and_then(|c| serde_json::from_str(&c).ok())
-            .unwrap_or_default()
-    } else {
-        HotkeySettings::default()
+    let path = settings_path();
+
+    let mut s: HotkeySettings = storage::load_json(&path).unwrap_or_default();
+    let mut dirty = false;
+
+    if !matches!(s.modifier.as_str(), "alt" | "ctrl+alt" | "ctrl+shift") {
+        s.modifier = "ctrl+alt".to_string();
+        dirty = true;
     }
+    if s.version == 0 {
+        s.version = 1;
+        dirty = true;
+    }
+
+    if dirty {
+        let _ = save_hotkey_settings(&s);
+    }
+    s
 }
 
 fn save_hotkey_settings(settings: &HotkeySettings) -> Result<(), String> {
-    let path = PathBuf::from(SETTINGS_FILE);
-    
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    
-    let content = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    fs::write(&path, content).map_err(|e| e.to_string())
+    storage::save_json(&settings_path(), settings)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -149,15 +160,24 @@ mod hook {
     }
 
     unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-        if code >= 0 {
-            let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
-            let is_keydown = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
+        // Безопасное правило: при code < 0 ОБЯЗАНЫ передать дальше без обработки.
+        if code < 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
+        // Защита от невалидного lparam (теоретически OS гарантирует non-null,
+        // но платим один сравнение и сильно снижаем риск падения).
+        if lparam.0 == 0 {
+            return CallNextHookEx(None, code, wparam, lparam);
+        }
 
-            if is_keydown && (0x31..=0x39).contains(&kb.vkCode) {
-                if let Some(desktop_num) = try_handle_hotkey(&kb) {
-                    emit_switch_event(desktop_num);
-                    return LRESULT(1);
-                }
+        let kb = *(lparam.0 as *const KBDLLHOOKSTRUCT);
+        let is_keydown = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
+
+        if is_keydown && (0x31..=0x39).contains(&kb.vkCode) {
+            if let Some(desktop_num) = try_handle_hotkey(&kb) {
+                emit_switch_event(desktop_num);
+                // ВАЖНО: не глотаем нажатие. Хук должен оставаться "пассивным наблюдателем",
+                // чтобы Alt+1..9 продолжал работать в других приложениях.
             }
         }
 
@@ -197,12 +217,15 @@ mod hook {
     }
 
     fn emit_switch_event(desktop_num: i32) {
-        if let Some(app_mutex) = APP_HANDLE.get() {
-            if let Ok(guard) = app_mutex.lock() {
-                if let Some(ref app) = *guard {
-                    let _ = app.emit("hotkey-switch-desktop", desktop_num);
-                }
-            }
+        // Клонируем AppHandle под mutex'ом и СРАЗУ отпускаем lock —
+        // emit() может занимать время, и мы не должны блокировать другие
+        // потенциальные пользователи APP_HANDLE.
+        let handle = APP_HANDLE
+            .get()
+            .and_then(|m| m.lock().ok().and_then(|g| g.clone()));
+
+        if let Some(app) = handle {
+            let _ = app.emit("hotkey-switch-desktop", desktop_num);
         }
     }
 }

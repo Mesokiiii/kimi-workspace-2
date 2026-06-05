@@ -9,8 +9,27 @@
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
-        <requestedExecutionLevel level="requireAdministrator" uiAccess="false"/>
+        <!--
+          Kimi работает только в пользовательском контексте:
+            - HKCU\...\Run                                        (autostart)
+            - HKCU\...\Explorer\User Shell Folders\Desktop        (путь Desktop)
+            - HKCU\...\Explorer\Advanced\VirtualDesktopTaskbarFilter
+            - %LOCALAPPDATA%\Kimi                                 (данные)
+            - WH_KEYBOARD_LL                                       (хоткеи)
+          Ни одно из этого не требует admin-прав. Поэтому asInvoker:
+            * нет UAC при каждом старте;
+            * меньше attack surface;
+            * работает drag-and-drop из обычного Explorer'а.
+        -->
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
       </requestedPrivileges>
     </security>
   </trustInfo>
+  <!-- Декларируем совместимость с Windows 10/11. -->
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10/11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
 </assembly>

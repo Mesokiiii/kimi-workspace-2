@@ -180,6 +180,12 @@ unsafe fn position_icon(
     filename: &str,
     pos: &IconPosition,
 ) {
+    // Защита от path traversal: ParseDisplayName может разрешать относительные пути
+    // и namespace'ы. Принимаем только безопасные имена файлов рабочего стола.
+    if !is_safe_item_name(filename) {
+        return;
+    }
+
     let name_hstring = HSTRING::from(filename);
     let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
 
@@ -192,20 +198,47 @@ unsafe fn position_icon(
         std::ptr::null_mut(),
     );
 
-    if hr.is_ok() && !pidl.is_null() {
-        let (x, y) = snap_to_grid(pos.x, pos.y);
-        let point = POINT { x, y };
-        let pidl_array = [pidl as *const ITEMIDLIST];
+    // ВАЖНО: освобождаем PIDL ВСЕГДА, если он не null — даже когда hr.is_err().
+    // Некоторые реализации ParseDisplayName заполняют out-параметр и при ошибке.
+    if !pidl.is_null() {
+        if hr.is_ok() {
+            let (x, y) = snap_to_grid(pos.x, pos.y);
+            let point = POINT { x, y };
+            let pidl_array = [pidl as *const ITEMIDLIST];
 
-        let _ = folder_view.SelectAndPositionItems(
-            1,
-            pidl_array.as_ptr(),
-            Some(&point),
-            SVSI_POSITIONITEM.0 as u32,
-        );
-
+            let _ = folder_view.SelectAndPositionItems(
+                1,
+                pidl_array.as_ptr(),
+                Some(&point),
+                SVSI_POSITIONITEM.0 as u32,
+            );
+        }
         CoTaskMemFree(Some(pidl as *const _));
     }
+}
+
+/// Имя считаем безопасным, если:
+///   - непустое, не длиннее MAX_PATH (260);
+///   - не содержит сепараторов пути '\' или '/';
+///   - не содержит ':' (drive/ADS) и других запрещённых Win32 символов;
+///   - не равно '.' и '..';
+///   - не выглядит как Shell namespace (не начинается с "::{").
+fn is_safe_item_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 260 {
+        return false;
+    }
+    if name == "." || name == ".." {
+        return false;
+    }
+    if name.starts_with("::{") {
+        return false;
+    }
+    // Запрещённые в Win32 символы.
+    const FORBIDDEN: &[char] = &['\\', '/', ':', '*', '?', '"', '<', '>', '|'];
+    if name.chars().any(|c| FORBIDDEN.contains(&c) || (c as u32) < 0x20) {
+        return false;
+    }
+    true
 }
 
 fn snap_to_grid(x: i32, y: i32) -> (i32, i32) {

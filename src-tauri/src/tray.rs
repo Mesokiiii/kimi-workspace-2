@@ -51,8 +51,26 @@ fn show_main(app: &AppHandle) {
 
 fn show_tray_menu(app: &AppHandle, position: tauri::PhysicalPosition<f64>) {
     if let Some(tray_window) = app.get_webview_window("tray-menu") {
-        let x = position.x as i32 - 100;
-        let y = position.y as i32 - 250;
+        // Размеры окна меню — берём из конфига Tauri (см. tauri.conf.json):
+        const MENU_W: i32 = 200;
+        const MENU_H: i32 = 240;
+
+        // Желаемая позиция: смещаем влево-вверх от точки клика, чтобы меню
+        // не появлялось ПОД курсором.
+        let mut x = position.x as i32 - MENU_W / 2;
+        let mut y = position.y as i32 - MENU_H - 10;
+
+        // Клампим в границы монитора, на котором находится точка клика.
+        if let Ok(Some(monitor)) = tray_window.monitor_from_point(position.x, position.y) {
+            let mp = monitor.position();
+            let ms = monitor.size();
+            let min_x = mp.x;
+            let max_x = mp.x + ms.width as i32 - MENU_W;
+            let min_y = mp.y;
+            let max_y = mp.y + ms.height as i32 - MENU_H;
+            x = x.clamp(min_x, max_x.max(min_x));
+            y = y.clamp(min_y, max_y.max(min_y));
+        }
 
         let _ = tray_window.set_position(tauri::Position::Physical(
             tauri::PhysicalPosition { x, y },

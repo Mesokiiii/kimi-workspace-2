@@ -58,7 +58,20 @@ Kimi combines two approaches:
 ## Requirements
 
 - Windows 10/11
-- Administrator rights
+- Runs as a standard user (no Administrator rights required)
+
+## Where data is stored
+
+Kimi keeps everything per-user in `%LOCALAPPDATA%\Kimi`:
+
+- `kimi.json` — main config (atomic writes, rolling `.bak1..bak3` backups)
+- `hotkeys.json` — hotkey settings (atomic writes + backups)
+- `Desktop{N}\` — files of each desktop
+- `Desktop{N}\coords.kimi` — saved icon positions (hidden, atomic + backups)
+
+Older installations stored data under `C:\Kimi`. On first launch the new build
+automatically migrates that directory to `%LOCALAPPDATA%\Kimi` and updates the
+system Desktop path if it pointed at the old location.
 
 ## Why not Dexpot?
 

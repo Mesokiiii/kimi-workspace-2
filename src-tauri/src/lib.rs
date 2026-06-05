@@ -4,6 +4,7 @@ mod autostart;
 mod config;
 mod desktop;
 mod hotkeys;
+mod storage;
 mod taskbar;
 mod tray;
 mod virtual_desktop;
@@ -15,22 +16,25 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    desktop::validate_and_restore_if_needed();
-    taskbar::init_taskbar_filter();
-
     let hotkey_running = Arc::new(AtomicBool::new(true));
     let hotkey_running_clone = hotkey_running.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        // single_instance ДОЛЖЕН идти первым: он отсеивает второй процесс
+        // ДО того, как мы тронем файлы/реестр в setup(). Это исключает
+        // гонку миграции и параллельной записи конфига двумя процессами.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            // При попытке запустить второй экземпляр — показываем главное окно
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
         }))
         .setup(move |app| {
+            // Всё, что трогает диск/реестр, делаем тут — после single_instance.
+            desktop::validate_and_restore_if_needed();
+            taskbar::init_taskbar_filter();
+
             tray::setup_system_tray(app.handle())?;
             hotkeys::start_hotkey_listener(app.handle().clone(), hotkey_running_clone.clone());
             Ok(())

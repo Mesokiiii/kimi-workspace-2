@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::thread;
 use std::time::Duration;
 
-use crate::config::{get_desktop_folder_path, load_config, save_config, CONFIG_LOCK};
+use crate::config::{get_desktop_folder_path, load_config, lock_config, save_config};
 use crate::desktop::icons::{
     get_current_icon_positions, load_icon_positions, restore_icon_positions, save_icon_positions,
 };
@@ -21,7 +21,7 @@ use winvd::go_to_desktop;
 
 #[tauri::command]
 pub async fn switch_workspace(kimi_desktop_id: i32) -> Result<(), String> {
-    let _lock = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
+    let _lock = lock_config();
     let mut config = load_config();
 
     // Сохраняем иконки текущего стола
@@ -64,7 +64,7 @@ pub async fn link_to_virtual_desktop(
     kimi_desktop_id: i32,
     virtual_desktop_index: String,
 ) -> Result<(), String> {
-    let _lock = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
+    let _lock = lock_config();
     let mut config = load_config();
 
     if !config.desktops.iter().any(|d| d.id == kimi_desktop_id) {
@@ -79,7 +79,7 @@ pub async fn link_to_virtual_desktop(
 
 #[tauri::command]
 pub async fn unlink_from_virtual_desktop(kimi_desktop_id: i32) -> Result<(), String> {
-    let _lock = CONFIG_LOCK.lock().map_err(|e| e.to_string())?;
+    let _lock = lock_config();
     let mut config = load_config();
     
     config.virtual_desktop_mapping.remove(&kimi_desktop_id);
